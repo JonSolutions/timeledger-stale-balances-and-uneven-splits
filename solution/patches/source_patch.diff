@@ -1,0 +1,150 @@
+diff --git a/backend/server.js b/backend/server.js
+index 6bb2de6..862617f 100644
+--- a/backend/server.js
++++ b/backend/server.js
+@@ -69,7 +69,10 @@ app.post('/api/sessions', (req, res) => {
+ });
+ 
+ app.delete('/api/sessions/:id', (req, res) => {
+-  const id = req.params.id;
++  const id = Number(req.params.id);
++  if (!Number.isInteger(id)) {
++    return res.status(400).json({ error: 'session id must be an integer' });
++  }
+   const removed = store.deleteSession(id);
+   if (!removed) {
+     return res.status(404).json({ error: `no session with id ${id}` });
+diff --git a/backend/store.js b/backend/store.js
+index 61a7314..254900f 100644
+--- a/backend/store.js
++++ b/backend/store.js
+@@ -33,17 +33,34 @@ function createPerson(name) {
+ }
+ 
+ /**
+- * Split `totalMinutes` equally among `creditedIds`, in whole minutes.
++ * Split `totalMinutes` equally among `creditedIds`, in whole minutes, such
++ * that the shares sum to exactly `totalMinutes`. Any remainder from integer
++ * division is distributed one minute at a time, in order, to the first
++ * people in the list.
+  */
+ function splitEqually(totalMinutes, creditedIds) {
+   const n = creditedIds.length;
+-  const share = Math.floor(totalMinutes / n);
+-  return creditedIds.map((personId) => ({
++  const base = Math.floor(totalMinutes / n);
++  const remainder = totalMinutes - base * n;
++  return creditedIds.map((personId, index) => ({
+     person_id: personId,
+-    share_minutes: share
++    share_minutes: base + (index < remainder ? 1 : 0)
+   }));
+ }
+ 
++/**
++ * Split `totalMinutes` among `creditedIds` in proportion to `weights` (a
++ * map of person_id -> positive weight; anyone missing, or given a
++ * non-positive/non-finite value, defaults to a weight of 1).
++ *
++ * Uses the largest-remainder method: each person's exact proportional
++ * share is rounded down, then the leftover minutes are handed out one at a
++ * time to whichever people had the largest fractional remainder in their
++ * raw (un-rounded) share -- not simply the first people in the list. Ties
++ * are broken by list order. For equal weights this reduces to exactly the
++ * same result as splitEqually, since every raw share then has an identical
++ * fractional part.
++ */
+ function splitByWeights(totalMinutes, creditedIds, weights) {
+   const w = creditedIds.map((id) => {
+     const weight = weights ? weights[id] : undefined;
+@@ -55,9 +72,12 @@ function splitByWeights(totalMinutes, creditedIds, weights) {
+   const distributed = base.reduce((sum, b) => sum + b, 0);
+   const remainder = totalMinutes - distributed;
+ 
++  const byRemainingFraction = creditedIds.map((_, index) => index);
++  byRemainingFraction.sort((a, b) => (raw[b] - base[b]) - (raw[a] - base[a]) || a - b);
++
+   const shares = base.slice();
+   for (let k = 0; k < remainder; k++) {
+-    shares[k] += 1;
++    shares[byRemainingFraction[k]] += 1;
+   }
+ 
+   return creditedIds.map((personId, index) => ({
+@@ -146,7 +166,7 @@ function computeBalances() {
+   }
+ 
+   for (const adjustment of adjustments) {
+-    balances.set(adjustment.person_id, (balances.get(adjustment.person_id) || 0) + adjustment.minutes);
++    balances.set(adjustment.person_id, (balances.get(adjustment.person_id) || 0) - adjustment.minutes);
+   }
+ 
+   return people.map((person) => ({
+diff --git a/frontend/src/App.js b/frontend/src/App.js
+index 99d2362..12371b6 100644
+--- a/frontend/src/App.js
++++ b/frontend/src/App.js
+@@ -1,4 +1,4 @@
+-import React, { useCallback, useEffect, useState } from 'react';
++import React, { useCallback, useEffect, useRef, useState } from 'react';
+ import * as api from './api';
+ import './App.css';
+ 
+@@ -35,6 +35,14 @@ export default function App() {
+   const [adjustPerson, setAdjustPerson] = useState('');
+   const [adjustMinutes, setAdjustMinutes] = useState('');
+ 
++  // A plain boolean state update alone isn't enough to stop a second click
++  // that lands before React has re-rendered the disabled button, since both
++  // click handlers can start running before either state update flushes.
++  // The ref is checked synchronously, before any await, so it blocks a
++  // second submission regardless of render timing.
++  const isSubmittingSessionRef = useRef(false);
++  const [isSubmittingSession, setIsSubmittingSession] = useState(false);
++
+   const fetchPeople = useCallback(async () => {
+     setPeople(await api.getPeople());
+   }, []);
+@@ -73,12 +81,15 @@ export default function App() {
+ 
+   async function handleAddSession(e) {
+     e.preventDefault();
++    if (isSubmittingSessionRef.current) return;
+     setError('');
+     const minutesValue = Math.round(parseFloat(minutes));
+     if (!description.trim() || !loggedBy || !Number.isFinite(minutesValue) || minutesValue <= 0 || credited.length === 0) {
+       setError('Fill in a description, a positive number of minutes, who logged it, and who gets credit.');
+       return;
+     }
++    isSubmittingSessionRef.current = true;
++    setIsSubmittingSession(true);
+     try {
+       const weights = {};
+       credited.forEach((id) => {
+@@ -97,9 +108,14 @@ export default function App() {
+       setMinutes('');
+       setCredited([]);
+       setCreditedWeights({});
+-      await fetchSessions();
++      // Logging a session changes every credited person's balance, not just
++      // the session list, so both views are refreshed together.
++      await Promise.all([fetchSessions(), fetchBalances()]);
+     } catch (err) {
+       setError(err.message);
++    } finally {
++      isSubmittingSessionRef.current = false;
++      setIsSubmittingSession(false);
+     }
+   }
+ 
+@@ -227,7 +243,9 @@ export default function App() {
+                 </label>
+               ))}
+             </fieldset>
+-            <button type="submit">Log time</button>
++            <button type="submit" disabled={isSubmittingSession}>
++              Log time
++            </button>
+           </form>
+ 
+           <h2>Write off time</h2>

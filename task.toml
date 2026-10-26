@@ -1,0 +1,41 @@
+schema_version = "1.1"
+
+[task]
+name = "timeledger/stale-balances-and-uneven-splits"
+description = "TimeLedger, a shared billable-time tracker, mishandles minutes and its own data in six ways: equal splits silently drop a minute when the amount doesn't divide evenly, custom-weighted splits hand rounding minutes to whoever is listed first instead of whoever's fractional share is actually largest, writing off time moves a person's balance the wrong direction instead of down, the balances panel doesn't refresh after logging a session until the page is reloaded, deleting a session never actually removes it because the delete route compares a string ID against a numeric one, and rapidly double-clicking \"Log time\" can log the same session twice."
+authors = [{ name = "Jordan Ellis" }]
+keywords = ["react", "express", "state-sync", "rounding", "time-tracking", "full-stack", "race-condition", "idempotency"]
+
+[metadata]
+category = "bug-fix"
+task_family = "full-stack-defect-bundle"
+source_repo = "timeledger"
+base_commit = "bc3394258bf78b057ca89cd03b332128be326071"
+fail_to_pass_count = 9
+pass_to_pass_count = 2
+skipped_meta_files = []
+
+[verifier]
+timeout_sec = 600.0
+user = "root"
+
+[verifier.env]
+
+[agent]
+timeout_sec = 1800.0
+user = "root"
+
+[solution]
+
+[solution.env]
+
+[environment]
+build_timeout_sec = 1200.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+gpus = 0
+gpu_types = []
+allow_internet = true
+
+[environment.env]
